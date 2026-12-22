@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 425" width="1060" height="425" role="img" aria-labelledby="title desc">
+<title id="title">One merge, three views</title><desc id="desc">The remote graph preserves the local branch and merge shape with different commit IDs. A clone restores the original five IDs.</desc>
+<rect width="1060" height="425" rx="18" fill="#101d2c"/>
+<path d="M30 155H1030M30 285H1030" stroke="#314153"/>
+<g transform="translate(0 66)" fill="#66edd2">
+<text x="32" y="8" font-family="Segoe UI,Arial,sans-serif" font-size="22" font-weight="600">Local history</text>
+<path d="M335 0H955M490 0C550 0 530 47 600 47H745C803 47 810 0 855 0" fill="none" stroke="#66edd2" stroke-width="3"/>
+<g transform="translate(335 0)"><circle r="10"/><text y="-20" font-size="18" font-family="Consolas,monospace" text-anchor="middle" fill="#edf2ff">d731</text></g><g transform="translate(490 0)"><circle r="10"/><text y="-20" font-size="18" font-family="Consolas,monospace" text-anchor="middle" fill="#edf2ff">12a6</text></g><g transform="translate(648 0)"><circle r="10"/><text y="-20" font-size="18" font-family="Consolas,monospace" text-anchor="middle" fill="#edf2ff">b42f</text></g><g transform="translate(674 47)"><circle r="10"/><text y="29" font-size="18" font-family="Consolas,monospace" text-anchor="middle" fill="#edf2ff">cc84</text></g><g transform="translate(855 0)"><circle r="10"/><text y="-20" font-size="18" font-family="Consolas,monospace" text-anchor="middle" fill="#edf2ff">6e35</text></g>
+<text x="968" y="6" font-family="Consolas,monospace" font-size="18">main</text></g>
+<g transform="translate(0 196)" fill="#c2acff">
+<text x="32" y="8" font-family="Segoe UI,Arial,sans-serif" font-size="22" font-weight="600">Encrypted upstream</text>
+<path d="M335 0H955M490 0C550 0 530 47 600 47H745C803 47 810 0 855 0" fill="none" stroke="#c2acff" stroke-width="3"/>
+<g transform="translate(335 0)"><rect x="-10" y="-10" width="20" height="20" rx="4"/><text y="-20" font-size="18" font-family="Consolas,monospace" text-anchor="middle" fill="#edf2ff">841c</text></g><g transform="translate(490 0)"><rect x="-10" y="-10" width="20" height="20" rx="4"/><text y="-20" font-size="18" font-family="Consolas,monospace" text-anchor="middle" fill="#edf2ff">bd04</text></g><g transform="translate(648 0)"><rect x="-10" y="-10" width="20" height="20" rx="4"/><text y="-20" font-size="18" font-family="Consolas,monospace" text-anchor="middle" fill="#edf2ff">af16</text></g><g transform="translate(674 47)"><rect x="-10" y="-10" width="20" height="20" rx="4"/><text y="29" font-size="18" font-family="Consolas,monospace" text-anchor="middle" fill="#edf2ff">99cf</text></g><g transform="translate(855 0)"><rect x="-10" y="-10" width="20" height="20" rx="4"/><text y="-20" font-size="18" font-family="Consolas,monospace" text-anchor="middle" fill="#edf2ff">107b</text></g>
+<text x="968" y="6" font-family="Consolas,monospace" font-size="18">main</text></g>
+<g transform="translate(0 326)" fill="#66edd2">
+<text x="32" y="8" font-family="Segoe UI,Arial,sans-serif" font-size="22" font-weight="600">Restored clone</text>
+<path d="M335 0H955M490 0C550 0 530 47 600 47H745C803 47 810 0 855 0" fill="none" stroke="#66edd2" stroke-width="3"/>
+<g transform="translate(335 0)"><circle r="10"/><text y="-20" font-size="18" font-family="Consolas,monospace" text-anchor="middle" fill="#edf2ff">d731</text></g><g transform="translate(490 0)"><circle r="10"/><text y="-20" font-size="18" font-family="Consolas,monospace" text-anchor="middle" fill="#edf2ff">12a6</text></g><g transform="translate(648 0)"><circle r="10"/><text y="-20" font-size="18" font-family="Consolas,monospace" text-anchor="middle" fill="#edf2ff">b42f</text></g><g transform="translate(674 47)"><circle r="10"/><text y="29" font-size="18" font-family="Consolas,monospace" text-anchor="middle" fill="#edf2ff">cc84</text></g><g transform="translate(855 0)"><circle r="10"/><text y="-20" font-size="18" font-family="Consolas,monospace" text-anchor="middle" fill="#edf2ff">6e35</text></g>
+<text x="968" y="6" font-family="Consolas,monospace" font-size="18">main</text></g>
+</svg>

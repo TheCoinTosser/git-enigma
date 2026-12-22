@@ -1,0 +1,206 @@
+package main
+
+import (
+	"bytes"
+	"net"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+func rejects(t *testing.T, fn func()) {
+	t.Helper()
+	defer func() {
+		if recover() == nil {
+			t.Error("expected rejection")
+		}
+	}()
+	fn()
+}
+func TestAuthenticatedEncryption(t *testing.T) {
+	k := random(32)
+	a := aead(k)
+	b := seal(a, "path", []byte("name"))
+	if bytes.Equal(b, seal(a, "path", []byte("name"))) {
+		t.Fatal("nonce reuse")
+	}
+	rejects(t, func() { openBox(a, "data", b) })
+	rejects(t, func() { openBox(aead(random(32)), "path", b) })
+	b[len(b)-1] ^= 1
+	rejects(t, func() { openBox(a, "path", b) })
+	for _, name := range []string{"..", ".GIT", "GIT-REMOTE-KEY.TXT", "a/b", "a\\b", "bad:stream"} {
+		rejects(t, func() { validate(name, true) })
+	}
+}
+func TestAccess(t *testing.T) {
+	c := config{ID: "repo", Port: "1234", Mode: "proxy", Password: "test"}
+	r := httptest.NewRequest("GET", c.endpoint()+"/info/refs?service=git-upload-pack", nil)
+	w := httptest.NewRecorder()
+	handler(c).ServeHTTP(w, r)
+	if w.Code != 401 {
+		t.Fatal(w.Code)
+	}
+	r.SetBasicAuth("enigma", "test")
+	r.Host = "other"
+	w = httptest.NewRecorder()
+	handler(c).ServeHTTP(w, r)
+	if w.Code != 404 {
+		t.Fatal(w.Code)
+	}
+}
+func TestHybrid(t *testing.T) {
+	if testing.Short() {
+		t.Skip()
+	}
+	root := t.TempDir()
+	ext := ""
+	if runtime.GOOS == "windows" {
+		ext = ".exe"
+	}
+	exe := filepath.Join(root, "git-enigma"+ext)
+	if binary := os.Getenv("ENIGMA_TEST_BINARY"); binary != "" {
+		b, e := os.ReadFile(binary)
+		check(e)
+		check(os.WriteFile(exe, b, 0700))
+	} else if out, e := exec.Command("go", "build", "-buildvcs=false", "-o", exe, ".").CombinedOutput(); e != nil {
+		t.Fatal(string(out))
+	}
+	check(os.Link(exe, filepath.Join(root, "git-remote-enigma"+ext)))
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_TERMINAL_PROMPT", "0")
+	t.Setenv("GIT_AUTHOR_NAME", "Test Author")
+	t.Setenv("GIT_AUTHOR_EMAIL", "author@example.org")
+	t.Setenv("GIT_COMMITTER_NAME", "Test Author")
+	t.Setenv("GIT_COMMITTER_EMAIL", "author@example.org")
+	t.Setenv("NO_PROXY", "127.0.0.1")
+	run := func(dir string, want bool, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		var err bytes.Buffer
+		cmd.Stderr = &err
+		out, e := cmd.Output()
+		if (e == nil) != want {
+			t.Fatalf("%v: %v %s %s", args, e, out, err.String())
+		}
+		return strings.TrimSpace(string(out))
+	}
+	ok := func(dir string, args ...string) string { t.Helper(); return run(dir, true, args...) }
+	a, b, w := filepath.Join(root, "one"), filepath.Join(root, "two"), filepath.Join(root, "wire.git")
+	ok(root, "init", "-b", "main", a)
+	ok(root, "init", "--bare", "-b", "main", w)
+	ok(a, "enigma", "init", "--mode=helper")
+	ok(a, "enigma", "remote", "add", "origin", w)
+	check(os.Mkdir(filepath.Join(a, "secret folder"), 0700))
+	path := "secret folder/秘密.bin"
+	data := append([]byte("private\x00data"), random(1024)...)
+	check(os.WriteFile(filepath.Join(a, path), data, 0600))
+	ok(a, "add", ".")
+	ok(a, "commit", "-m", "private message")
+	id := ok(a, "rev-parse", "HEAD")
+	ok(a, "tag", "-a", "v1", "-m", "private tag")
+	ok(a, "push", "-u", "origin", "main", "--tags")
+	if ok(a, "status", "--porcelain") != "" || ok(w, "rev-parse", "main") == id {
+		t.Fatal("unexpected working tree or wire ID")
+	}
+	first := ok(w, "ls-tree", "--name-only", "main")
+	if len(strings.Fields(first)) != 3 || strings.Contains(first, "secret") {
+		t.Fatal(first)
+	}
+	for _, obj := range strings.Fields(ok(w, "rev-list", "--objects", "--no-object-names", "--all")) {
+		raw := ok(w, "cat-file", "-p", obj)
+		for _, s := range []string{"secret folder", "private", "Test Author", keyFile, ".gitignore"} {
+			if strings.Contains(raw, s) {
+				t.Fatalf("leaked %q", s)
+			}
+		}
+	}
+	ok(root, "enigma", "clone", w, b, "--key", filepath.Join(a, keyFile))
+	if ok(b, "rev-parse", "HEAD") != id || ok(b, "rev-parse", "v1") != ok(a, "rev-parse", "v1") {
+		t.Fatal("history mismatch")
+	}
+	restored, e := os.ReadFile(filepath.Join(b, path))
+	check(e)
+	if !bytes.Equal(data, restored) {
+		t.Fatal("binary mismatch")
+	}
+	c := load(b)
+	srv := exec.Command(exe, "serve")
+	srv.Dir = b
+	srv.Stderr = os.Stderr
+	check(srv.Start())
+	defer func() { srv.Process.Kill(); srv.Wait() }()
+	for i := 0; i < 100; i++ {
+		conn, e := net.DialTimeout("tcp", c.host(), 100*time.Millisecond)
+		if e == nil {
+			conn.Close()
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	check(os.WriteFile(filepath.Join(b, "new"), []byte("change"), 0600))
+	ok(b, "add", ".")
+	ok(b, "commit", "-m", "next")
+	ok(b, "push")
+	second := ok(w, "ls-tree", "--name-only", "main")
+	for _, name := range strings.Fields(first) {
+		if !strings.Contains(second, name) {
+			t.Fatal("unchanged file reencrypted")
+		}
+	}
+	ok(a, "pull", "--ff-only")
+	if ok(a, "rev-parse", "HEAD") != ok(b, "rev-parse", "HEAD") {
+		t.Fatal("pull mismatch")
+	}
+	ok(a, "branch", "feature")
+	ok(a, "push", "origin", "feature")
+	ok(b, "fetch")
+	ok(b, "switch", "-c", "feature", "--track", "origin/feature")
+	check(os.WriteFile(filepath.Join(b, "feature.txt"), []byte("branch data"), 0600))
+	ok(b, "add", ".")
+	ok(b, "commit", "-m", "feature")
+	ok(b, "push")
+	ok(a, "fetch")
+	ok(a, "merge", "--no-ff", "-m", "merge test", "origin/feature")
+	ok(a, "push")
+	ok(b, "switch", "main")
+	ok(b, "pull", "--ff-only")
+	if ok(a, "rev-parse", "HEAD") != ok(b, "rev-parse", "HEAD") {
+		t.Fatal("merge mismatch")
+	}
+	ok(b, "push", "origin", "--delete", "feature")
+	run(w, false, "rev-parse", "--verify", "refs/heads/feature")
+	kp := filepath.Join(a, keyFile)
+	original, e := os.ReadFile(kp)
+	check(e)
+	check(os.WriteFile(kp, []byte("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="), 0600))
+	run(a, false, "fetch")
+	check(os.WriteFile(kp, original, 0600))
+	before := ok(w, "rev-parse", "main")
+	ok(a, "add", "-f", keyFile)
+	ok(a, "commit", "-m", "bad")
+	run(a, false, "push")
+	ok(a, "rm", "--cached", keyFile)
+	ok(a, "commit", "-m", "still bad")
+	run(a, false, "push")
+	if ok(w, "rev-parse", "main") != before {
+		t.Fatal("pushed key")
+	}
+	ok(b, "enigma", "mode", "helper")
+	ok(b, "enigma", "doctor")
+	// A server can write a valid Git commit but cannot authenticate a replacement manifest.
+	tree := ok(w, "rev-parse", "main^{tree}")
+	bad := ok(w, "commit-tree", tree, "-m", "forged")
+	ok(w, "update-ref", "refs/heads/main", bad)
+	run(b, false, "fetch")
+	if ok(b, "rev-parse", "origin/main") != ok(b, "rev-parse", "HEAD") {
+		t.Fatal("unauthenticated update")
+	}
+}

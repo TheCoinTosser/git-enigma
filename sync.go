@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -57,10 +58,10 @@ type state struct {
 func (s state) engine(dir string) *engine {
 	k := key(s.Config.Root)
 	require(sha256.Sum256(k) == s.KeyID, "key changed during synchronization")
-	return &engine{db{dir: filepath.Join(dir, "plain.git"), size: s.Size}, db{dir: filepath.Join(dir, "wire.git"), size: s.Size}, aead(k), s.Map}
+	return &engine{plain: db{dir: filepath.Join(dir, "plain.git"), size: s.Size}, wire: db{dir: filepath.Join(dir, "wire.git"), size: s.Size}, a: aead(k), mapping: s.Map}
 }
 func (g *engine) close() { g.plain.close(); g.wire.close() }
-func prepare(dir string, c config) *engine {
+func prepare(dir string, c config, advertise bool) *engine {
 	size := 20
 	if c.Format == "sha256" {
 		size = 32
@@ -72,8 +73,16 @@ func prepare(dir string, c config) *engine {
 		git(dir, "init", "--quiet", "--bare", "--template=", "--object-format="+c.Format, "--initial-branch="+c.Branch, d)
 	}
 	w, p := g.wire.dir, g.plain.dir
+	cached := g.loadMetadata(c)
+	if cached != nil {
+		objects := git(c.Root, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+		require(!strings.ContainsAny(objects, "\r\n"), "invalid object directory")
+		info := filepath.Join(p, "objects", "info")
+		check(os.MkdirAll(info, 0700))
+		check(os.WriteFile(filepath.Join(info, "alternates"), []byte(filepath.ToSlash(objects)+"\n"), 0600))
+	}
 	git(w, "config", "fetch.fsckObjects", "true")
-	git(w, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--", c.URL, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*")
+	git(w, "fetch", "--quiet", "--no-auto-maintenance", "--no-tags", "--no-recurse-submodules", "--", c.URL, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*")
 	s.Old = refs(w)
 	if len(s.Old) > 0 {
 		head := git(w, "ls-remote", "--symref", "--", c.URL, "HEAD")
@@ -93,8 +102,18 @@ func prepare(dir string, c config) *engine {
 	cmd := gitCmd(p, "update-ref", "--stdin")
 	cmd.Stdin = &updates
 	check(cmd.Run())
-	if len(s.Old) > 0 {
+	if len(s.Old) > 0 && !maps.Equal(cached, s.Old) {
 		git(p, "fsck", "--strict", "--no-dangling", "--no-progress")
+	}
+	if !maps.Equal(cached, s.Old) {
+		if cached != nil {
+			g.prune(s.Old)
+		}
+		// HTTP discovery runs before Git installs the advertised tips locally.
+		// Retain the previous cache for the following RPC.
+		if !advertise {
+			g.saveMetadata(c, s.Old)
+		}
 	}
 	check(os.WriteFile(filepath.Join(dir, "state"), marshal(s), 0600))
 	hooks := filepath.Join(p, "hooks")
@@ -116,7 +135,8 @@ func preReceive() {
 	check(json.Unmarshal(b, &s))
 	g := s.engine(dir)
 	defer g.close()
-	args := []string{"push", "--quiet", "--atomic", "--no-follow-tags", "--no-verify", "--recurse-submodules=no"}
+	args := []string{"push", "--quiet", "--no-thin", "--atomic", "--no-follow-tags", "--no-verify", "--recurse-submodules=no"}
+	next := maps.Clone(s.Old)
 	var specs []string
 	for {
 		var old, id, ref string
@@ -139,18 +159,24 @@ func preReceive() {
 			wire = g.encrypt(pair{id, kind})
 		}
 		specs = append(specs, wire+":"+ref)
+		if wire == "" {
+			delete(next, ref)
+		} else {
+			next[ref] = wire
+		}
 	}
 	require(len(specs) > 0, "empty push")
 	args = append(args, "--", s.Config.URL)
 	args = append(args, specs...)
 	git(g.wire.dir, args...)
+	g.saveMetadata(s.Config, next)
 }
 func serveGit(c config, service string, stateless, advertise bool, in io.Reader, out io.Writer) {
 	require(service == "git-upload-pack" || service == "git-receive-pack", "unsupported service")
 	dir, e := os.MkdirTemp("", "git-enigma-")
 	check(e)
 	defer os.RemoveAll(dir)
-	g := prepare(dir, c)
+	g := prepare(dir, c, advertise)
 	args := []string{"-c", "protocol.version=0", strings.TrimPrefix(service, "git-")}
 	if stateless {
 		args = append(args, "--stateless-rpc")

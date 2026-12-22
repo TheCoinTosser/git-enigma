@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"math/rand"
 	"net"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -150,10 +152,11 @@ func TestHybrid(t *testing.T) {
 	ok(b, "commit", "-m", "next")
 	ok(b, "push")
 	second := ok(w, "ls-tree", "--name-only", "main")
-	for _, name := range strings.Fields(first) {
-		if !strings.Contains(second, name) {
-			t.Fatal("unchanged file reencrypted")
-		}
+	if len(strings.Fields(second)) != 2 {
+		t.Fatalf("expected just meta and one new chunk, got %s", second)
+	}
+	if _, err := os.Stat(cachePath(c)); err != nil {
+		t.Fatal(err)
 	}
 	ok(a, "pull", "--ff-only")
 	if ok(a, "rev-parse", "HEAD") != ok(b, "rev-parse", "HEAD") {
@@ -177,6 +180,70 @@ func TestHybrid(t *testing.T) {
 	}
 	ok(b, "push", "origin", "--delete", "feature")
 	run(w, false, "rev-parse", "--verify", "refs/heads/feature")
+	// Use seeded, incompressible input so Zstandard cannot mask a regression
+	// that resends the entire file after a one-byte edit.
+	large := make([]byte, 10<<20)
+	_, e = rand.New(rand.NewSource(17)).Read(large)
+	check(e)
+	target := filepath.Join(a, "large.bin")
+	check(os.WriteFile(target, large, 0600))
+	ok(a, "add", "large.bin")
+	ok(a, "commit", "-m", "large file")
+	ok(a, "push")
+	ok(b, "pull", "--ff-only")
+	large[len(large)/2] ^= 1
+	check(os.WriteFile(target, large, 0600))
+	ok(a, "commit", "-am", "one byte")
+	ok(a, "push")
+	sizes := strings.Fields(ok(w, "rev-list", "--objects", "--no-object-names", "--disk-usage", "main", "^main~1"))
+	growth, e := strconv.Atoi(sizes[0])
+	check(e)
+	st, e := os.Stat(cachePath(load(a)))
+	check(e)
+	t.Logf("10 MiB input: one-byte edit added %d Git object bytes, cache %d bytes", growth, st.Size())
+	if growth >= 256<<10 || st.Size() >= 512<<10 {
+		t.Fatal("unexpected storage growth")
+	}
+	// Inspect the incremental fetch before local Git installs the new tip.
+	warm := prepare(t.TempDir(), c, true)
+	warmBytes, e := strconv.Atoi(ok(warm.wire.dir, "rev-list", "--disk-usage", "--objects", "main", "^main~1"))
+	check(e)
+	blobs := ok(warm.wire.dir, "cat-file", "--batch-all-objects", "--batch-check=%(objecttype)")
+	t.Logf("incremental fetch: %d blobs, %d bytes of new Git objects", strings.Count(blobs, "blob"), warmBytes)
+	if strings.Count(blobs, "blob") > 10 {
+		t.Fatal("re-downloaded file history")
+	}
+	ok(b, "pull", "--ff-only")
+	ok(a, "mv", "large.bin", "moved.bin")
+	ok(a, "commit", "-m", "rename")
+	ok(a, "push")
+	if got := ok(w, "ls-tree", "--name-only", "main"); got != "meta" {
+		t.Fatalf("rename duplicated chunks: %d entries", len(strings.Fields(got)))
+	}
+	ok(b, "pull", "--ff-only")
+	got, e := os.ReadFile(filepath.Join(b, "moved.bin"))
+	check(e)
+	if !bytes.Equal(got, large) {
+		t.Fatal("incremental restoration failed")
+	}
+	warm = prepare(t.TempDir(), c, true)
+	if strings.Contains(ok(warm.wire.dir, "cat-file", "--batch-all-objects", "--batch-check=%(objecttype)"), "blob") {
+		t.Fatal("warm fetch contained file blobs")
+	}
+	check(os.WriteFile(cachePath(c), []byte("broken"), 0600))
+	ok(b, "fetch")
+	fresh := filepath.Join(root, "cold")
+	ok(root, "enigma", "clone", w, fresh, "--key", filepath.Join(a, keyFile), "--mode", "helper")
+	got, e = os.ReadFile(filepath.Join(fresh, "moved.bin"))
+	check(e)
+	if !bytes.Equal(got, large) {
+		t.Fatal("cold restoration failed")
+	}
+	ok(fresh, "enigma", "config", "cache", "off")
+	ok(fresh, "fetch")
+	if _, e := os.Stat(cachePath(load(fresh))); !os.IsNotExist(e) {
+		t.Fatal("cache persisted in off mode")
+	}
 	kp := filepath.Join(a, keyFile)
 	original, e := os.ReadFile(kp)
 	check(e)

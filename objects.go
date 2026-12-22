@@ -158,15 +158,6 @@ func validate(name string, root bool) {
 	require(!root || n != keyFile, "key file found in Git history")
 }
 
-// Metadata carries exact object bytes, including signatures and non-UTF8 paths.
-// The encrypted manifest authenticates every ciphertext ID and parent link.
-type manifest struct {
-	ID, Kind string
-	Raw      []byte
-	Parents  []string
-	Trees    map[string][]byte
-	Files    map[string]string
-}
 type pair struct{ ID, Kind string }
 
 func links(kind string, raw []byte) (string, []pair) {
@@ -193,118 +184,23 @@ func envelope(tree string, parents []string) []byte {
 		s += "parent " + p + "\n"
 	}
 	const who = " Git Enigma <enigma@localhost> 1000000000 +0000\n"
-	return []byte(s + "author" + who + "committer" + who + "\nenigma-v1\n")
+	return []byte(s + "author" + who + "committer" + who + "\nenigma-v2\n")
 }
 
 type mapping struct {
 	Forward map[string]string
 	Reverse map[string]pair
-	Blobs   map[string]string
+	Chunks  map[string]location
 }
 
-func newMap() mapping { return mapping{map[string]string{}, map[string]pair{}, map[string]string{}} }
+func newMap() mapping {
+	return mapping{map[string]string{}, map[string]pair{}, map[string]location{}}
+}
 
 type engine struct {
 	plain, wire db
 	a           cipher.AEAD
 	mapping
-}
-
-func (g *engine) walk(m *manifest, tree, prefix string, encode bool, files map[string]string) {
-	require(len(prefix) < 4096, "path too long")
-	raw, ok := m.Trees[tree]
-	if encode {
-		raw = g.plain.get(tree, "tree")
-		m.Trees[tree] = raw
-	} else {
-		require(ok && g.plain.put("tree", raw) == tree, "tree mismatch")
-	}
-	for _, e := range entries(raw, g.plain.size) {
-		validate(e.name, prefix == "")
-		path := prefix + e.name
-		switch e.mode {
-		case "40000":
-			g.walk(m, e.id, path+"/", encode, files)
-			continue
-		case "160000":
-			continue
-		case "100644", "100755", "120000":
-		default:
-			panic("invalid file mode")
-		}
-		// Base the reuse key on both the path and the original blob.
-		digest := sha256.Sum256([]byte(e.id + path))
-		name := hex.EncodeToString(digest[:])
-		id := g.Blobs[name]
-		if encode {
-			if id == "" {
-				data := g.plain.get(e.id, "blob")
-				p := seal(g.a, "path", []byte(path))
-				content := seal(g.a, "data/"+path, data)
-				id = g.wire.put("blob", append(append([]byte("GE1\x00"), p...), content...))
-				g.Blobs[name] = id
-			}
-			m.Files[name] = id
-		} else {
-			if id == "" || id != m.Files[name] {
-				id = m.Files[name]
-				b := g.wire.get(id, "blob")
-				cut := 4 + len(path) + g.a.Overhead()
-				require(len(b) >= cut && string(b[:4]) == "GE1\x00", "invalid file envelope")
-				require(string(openBox(g.a, "path", b[4:cut])) == path, "filename mismatch")
-				require(g.plain.put("blob", openBox(g.a, "data/"+path, b[cut:])) == e.id, "content mismatch")
-				g.Blobs[name] = id
-			}
-		}
-		files[id] = id
-	}
-}
-func (g *engine) encrypt(p pair) string {
-	if id := g.Forward[p.ID]; id != "" {
-		return id
-	}
-	require(p.Kind == "commit" || p.Kind == "tag", "unsupported ref target")
-	m := manifest{ID: p.ID, Kind: p.Kind, Raw: g.plain.get(p.ID, p.Kind), Trees: map[string][]byte{}, Files: map[string]string{}}
-	tree, parents := links(p.Kind, m.Raw)
-	for _, parent := range parents {
-		m.Parents = append(m.Parents, g.encrypt(parent))
-	}
-	files := map[string]string{}
-	if tree != "" {
-		g.walk(&m, tree, "", true, files)
-	}
-	files["meta"] = g.wire.put("blob", seal(g.a, "manifest", marshal(m)))
-	id := g.wire.put("commit", envelope(g.wire.put("tree", flat(files)), m.Parents))
-	g.Forward[p.ID] = id
-	g.Reverse[id] = p
-	return id
-}
-func (g *engine) decrypt(id string) pair {
-	if p, ok := g.Reverse[id]; ok {
-		return p
-	}
-	raw := g.wire.get(id, "commit")
-	tree, _ := links("commit", raw)
-	files := map[string]string{}
-	for _, e := range entries(g.wire.get(tree, "tree"), g.wire.size) {
-		files[e.name] = e.id
-	}
-	var m manifest
-	check(json.Unmarshal(openBox(g.a, "manifest", g.wire.get(files["meta"], "blob")), &m))
-	require(bytes.Equal(raw, envelope(tree, m.Parents)), "encrypted commit mismatch")
-	root, parents := links(m.Kind, m.Raw)
-	require(len(parents) == len(m.Parents), "parent count mismatch")
-	for i, p := range parents {
-		require(g.decrypt(m.Parents[i]) == p, "parent mismatch")
-	}
-	expected := map[string]string{"meta": files["meta"]}
-	if root != "" {
-		g.walk(&m, root, "", false, expected)
-	}
-	require(g.wire.put("tree", flat(expected)) == tree, "encrypted tree mismatch")
-	require(g.plain.put(m.Kind, m.Raw) == m.ID, "object mismatch")
-	p := pair{m.ID, m.Kind}
-	g.Reverse[id] = p
-	g.Forward[p.ID] = id
-	return p
+	ancestors map[string]bool
+	last      string
 }

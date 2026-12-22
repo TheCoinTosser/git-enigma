@@ -19,6 +19,7 @@ import (
 const keyFile = "git-remote-key.txt"
 
 type config struct {
+	Cache                                                     string
 	Root, Mode, URL, Name, Branch, Format, ID, Port, Password string
 }
 
@@ -240,10 +241,21 @@ func main() {
 		return
 	}
 	if len(a) == 0 {
-		fmt.Println("git enigma init | remote add NAME URL | clone URL DEST --key FILE | mode helper|proxy | serve [DIR...] | status | doctor | token")
+		fmt.Println("git enigma init | remote add NAME URL | clone URL DEST --key FILE | mode helper|proxy | config cache metadata|off | serve [DIR...] | status | doctor | token")
 		return
 	}
 	switch a[0] {
+	case "config":
+		require(len(a) == 3 && a[1] == "cache" && (a[2] == "metadata" || a[2] == "off"), "config cache metadata|off")
+		c := load(".")
+		c.Cache = a[2]
+		c.save()
+		if c.Cache == "off" {
+			if e := os.Remove(cachePath(c)); e != nil && !os.IsNotExist(e) {
+				check(e)
+			}
+		}
+		fmt.Println("Cache", c.Cache, "(restart any running proxy)")
 	case "credential":
 		credential(a[1:])
 	case "mode":
@@ -283,6 +295,15 @@ func main() {
 		c := load(".")
 		key(c.Root)
 		fmt.Println("AES-256-GCM, key valid and ignored")
+		if cacheOff(c) {
+			fmt.Println("Cache off")
+		} else {
+			var n int64
+			if st, e := os.Stat(cachePath(c)); e == nil {
+				n = st.Size()
+			}
+			fmt.Printf("Metadata cache %d bytes\n", n)
+		}
 		ready(c)
 		if c.URL != "" {
 			require(git(c.Root, "remote", "get-url", "--all", c.Name) == c.endpoint() && git(c.Root, "remote", "get-url", "--push", "--all", c.Name) == c.endpoint(), "remote mismatch")

@@ -23,9 +23,9 @@ func (g *engine) record(id string, p pair) {
 	g.Reverse[id] = p
 }
 func cachePath(c config) string {
-	return filepath.Join(filepath.Dir(configFile(c.Root)), "metadata.v2")
+	return filepath.Join(filepath.Dir(configFile(c.Root)), "metadata-"+c.ID+".cache")
 }
-func cacheLabel(c config) string { return "v2/cache/" + c.ID + "/" + c.Format + "/" + c.URL }
+func cacheLabel(c config) string { return "cache/" + c.ID + "/" + c.Format + "/" + c.URL }
 func cacheOff(c config) bool     { return c.Cache == "off" || os.Getenv("ENIGMA_NO_CACHE") == "1" }
 func traceCache(format string, args ...any) {
 	if os.Getenv("ENIGMA_TRACE") == "1" {

@@ -143,7 +143,7 @@ func (g *engine) recipe(owner, id, base string, files, added map[string]string) 
 		}
 		wire := added[hash]
 		if wire == "" {
-			wire = g.wire.put("blob", seal(g.a, "v2/chunk", compress(b)))
+			wire = g.wire.put("blob", seal(g.a, "chunk", compress(b)))
 			added[hash] = wire
 			g.Chunks[hash] = location{owner, id, off, len(b)}
 		}
@@ -163,7 +163,7 @@ func (g *engine) restore(owner, id string, r recipe, files map[string]string) {
 	for _, p := range r.Parts {
 		if p.Wire != "" {
 			files[p.Wire] = p.Wire
-			b := expand(openBox(g.a, "v2/chunk", g.wire.get(p.Wire, "blob")))
+			b := expand(openBox(g.a, "chunk", g.wire.get(p.Wire, "blob")))
 			require(len(b) > 0 && len(b) <= maxChunk, "bad chunk length")
 			g.Chunks[fingerprint(b)] = location{owner, id, data.Len(), len(b)}
 			data.Write(b)
@@ -262,7 +262,7 @@ func (g *engine) encrypt(p pair) string {
 		g.last = d.ID
 		g.ancestors[d.ID] = true
 	}
-	files["meta"] = g.wire.put("blob", seal(g.a, "v2/manifest", compress(marshal(d))))
+	files["meta"] = g.wire.put("blob", seal(g.a, "manifest", compress(marshal(d))))
 	tree := flat(files)
 	raw := envelope(g.wire.put("tree", tree), d.Parents)
 	id := g.wire.put("commit", raw)
@@ -275,6 +275,7 @@ func (g *engine) decrypt(id string) pair {
 		return p
 	}
 	raw := g.wire.get(id, "commit")
+	require(bytes.HasSuffix(raw, []byte("\n\nenigma\n")), "expected encrypted history; for a plaintext remote review git enigma migrate NAME --dry-run")
 	tree, wireParents := links("commit", raw)
 	// Resolve parents first to avoid holding the whole history of manifests in memory.
 	for _, parent := range wireParents {
@@ -289,7 +290,7 @@ func (g *engine) decrypt(id string) pair {
 	}
 	require(meta != "", "missing encrypted manifest")
 	var d delta
-	check(json.Unmarshal(expand(openBox(g.a, "v2/manifest", g.wire.get(meta, "blob"))), &d))
+	check(json.Unmarshal(expand(openBox(g.a, "manifest", g.wire.get(meta, "blob"))), &d))
 	require(bytes.Equal(raw, envelope(tree, d.Parents)), "encrypted commit mismatch")
 	root, parents := links(d.Kind, d.Raw)
 	require(len(parents) == len(d.Parents), "parent count mismatch")

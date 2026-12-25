@@ -40,7 +40,7 @@ func TestAuthenticatedEncryption(t *testing.T) {
 	}
 }
 func TestAccess(t *testing.T) {
-	c := config{ID: "repo", Port: "1234", Mode: "proxy", Password: "test"}
+	c := config{remote: remote{ID: "repo"}, Port: "1234", Mode: "proxy", Password: "test"}
 	r := httptest.NewRequest("GET", c.endpoint()+"/info/refs?service=git-upload-pack", nil)
 	w := httptest.NewRecorder()
 	handler(c).ServeHTTP(w, r)
@@ -55,7 +55,7 @@ func TestAccess(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 }
-func TestHybrid(t *testing.T) {
+func setupTest(t *testing.T) (string, string, func(string, bool, ...string) string, func(string, ...string) string) {
 	if testing.Short() {
 		t.Skip()
 	}
@@ -72,7 +72,6 @@ func TestHybrid(t *testing.T) {
 	} else if out, e := exec.Command("go", "build", "-buildvcs=false", "-o", exe, ".").CombinedOutput(); e != nil {
 		t.Fatal(string(out))
 	}
-	check(os.Link(exe, filepath.Join(root, "git-remote-enigma"+ext)))
 	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
@@ -95,10 +94,17 @@ func TestHybrid(t *testing.T) {
 		return strings.TrimSpace(string(out))
 	}
 	ok := func(dir string, args ...string) string { t.Helper(); return run(dir, true, args...) }
+	return root, exe, run, ok
+}
+func TestHybrid(t *testing.T) {
+	root, exe, run, ok := setupTest(t)
 	a, b, w := filepath.Join(root, "one"), filepath.Join(root, "two"), filepath.Join(root, "wire.git")
-	ok(root, "init", "-b", "main", a)
+	check(os.Mkdir(a, 0700))
 	ok(root, "init", "--bare", "-b", "main", w)
 	ok(a, "enigma", "init", "--mode=helper")
+	if got := ok(a, "enigma", "doctor"); !strings.Contains(got, "No remotes configured") || !strings.Contains(got, "initial commit") {
+		t.Fatal("missing new repository diagnostics", got)
+	}
 	ok(a, "enigma", "remote", "add", "origin", w)
 	check(os.Mkdir(filepath.Join(a, "secret folder"), 0700))
 	path := "secret folder/秘密.bin"
@@ -109,6 +115,9 @@ func TestHybrid(t *testing.T) {
 	id := ok(a, "rev-parse", "HEAD")
 	ok(a, "tag", "-a", "v1", "-m", "private tag")
 	ok(a, "push", "-u", "origin", "main", "--tags")
+	if got := ok(a, "enigma", "doctor"); !strings.Contains(got, "Current commit "+id) || !strings.Contains(got, "origin verified") {
+		t.Fatal("missing commit or remote diagnostics", got)
+	}
 	if ok(a, "status", "--porcelain") != "" || ok(w, "rev-parse", "main") == id {
 		t.Fatal("unexpected working tree or wire ID")
 	}
@@ -134,7 +143,8 @@ func TestHybrid(t *testing.T) {
 		t.Fatal("binary mismatch")
 	}
 	c := load(b)
-	srv := exec.Command(exe, "serve")
+	run(b, false, "enigma", "doctor")
+	srv := exec.Command(exe, "serve", "--foreground")
 	srv.Dir = b
 	srv.Stderr = os.Stderr
 	check(srv.Start())

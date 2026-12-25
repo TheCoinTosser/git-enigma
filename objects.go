@@ -184,7 +184,7 @@ func envelope(tree string, parents []string) []byte {
 		s += "parent " + p + "\n"
 	}
 	const who = " Git Enigma <enigma@localhost> 1000000000 +0000\n"
-	return []byte(s + "author" + who + "committer" + who + "\nenigma-v2\n")
+	return []byte(s + "author" + who + "committer" + who + "\nenigma\n")
 }
 
 type mapping struct {

@@ -196,35 +196,16 @@ func serveGit(c config, service string, stateless, advertise bool, in io.Reader,
 	}
 	check(cmd.Run())
 }
-func helper(arg string) {
+func helper(id string) {
 	c := load(".")
-	require(c.Mode == "helper" && arg == c.endpoint(), "remote configuration mismatch")
-	// Read only protocol lines. Leave the underlying handles to the pack process.
-	var b [1]byte
-	for {
-		var line strings.Builder
-		for {
-			_, e := io.ReadFull(os.Stdin, b[:])
-			if e == io.EOF {
-				return
-			}
-			check(e)
-			if b[0] == '\n' {
-				break
-			}
-			line.WriteByte(b[0])
+	require(c.Mode == "helper", "repository is not in helper mode")
+	for _, r := range c.Remotes {
+		if r.ID != id {
+			continue
 		}
-		switch line.String() {
-		case "capabilities":
-			fmt.Print("connect\n\n")
-		case "connect git-upload-pack", "connect git-receive-pack":
-			fmt.Print("\n")
-			serveGit(c, line.String()[8:], false, false, os.Stdin, os.Stdout)
-			return
-		case "":
-			return
-		default:
-			panic("unsupported helper command")
-		}
+		service := os.Getenv("GIT_EXT_SERVICE")
+		serveGit(c.selectRemote(r), service, false, false, os.Stdin, os.Stdout)
+		return
 	}
+	panic("unknown Git Enigma transport ID")
 }

@@ -1,13 +1,10 @@
 # Git Enigma
 
-![Git Enigma — Plaintext locally. Encrypted upstream.](docs/enigma.svg)
+![Git Enigma — Plaintext locally. Encrypted remote.](docs/enigma.svg)
 
 **Use ordinary Git locally and store encrypted history on a Git server.** Git Enigma encrypts each file’s contents and full path, along with commit messages, author information and annotated tag data. Your working tree, index and local history stay readable, so `git diff`, `git blame`, merges and rebases work as usual.
 
-[Quick start](#quick-start) · [Existing repository](#existing-repository) · [IDE setup](#ides-and-gui-clients) · [How it works](#how-it-works) · [Security](#security-and-limits) · [Troubleshooting](#troubleshooting) · [Build](#build-and-test)
-
-> [!WARNING]
-> **Experimental software.** Git Enigma has not had an independent security audit. Start with a disposable project and an empty upstream. Keep a separate backup of your repository and your key. Losing the only key makes the encrypted history unrecoverable.
+[Quick start](#quick-start) · [Migrate a plaintext remote](#migrate-a-plaintext-remote) · [IDE setup](#ides-and-gui-clients) · [How it works](#how-it-works) · [Security](#security-and-limits) · [Troubleshooting](#troubleshooting) · [Cheat sheet](#cheat-sheet) · [Build](#build-and-test)
 
 ## What the host sees
 
@@ -16,7 +13,7 @@ Suppose you change the login screen and commit it as `Fix sign-in error`. Open t
 ```text
 Your checkout                         Encrypted upstream
 ─────────────────────────────         ─────────────────────────────
-Fix sign-in error                     enigma-v2
+Fix sign-in error                     enigma
 
 ├── .gitignore                        ├── 31bc90d1…
 ├── README.md                         ├── 58ac42f3…
@@ -30,175 +27,129 @@ In this example the revision introduces three chunks. Each opaque name is the Gi
 
 ## Quick start
 
-Install Git with its standard shell. Put **both** `git-enigma` and `git-remote-enigma` from the same build on your `PATH`. Windows uses the `.exe` versions. On Linux and macOS, run `chmod +x git-enigma git-remote-enigma` in the extracted directory. You can also [build from source](#build-and-test).
+Install Git with its standard shell and put the single `git-enigma` executable on your `PATH`. Use `git-enigma.exe` on Windows. On Linux and macOS, run `chmod +x git-enigma` in the extracted directory. Run `git enigma` to confirm Git can find it. You can also [build from source](#build-and-test).
 
-Run `git enigma` to confirm Git can find the tool. Choose a mode for this checkout.
-
-| | Proxy · default | Helper |
+| | Proxy mode (default) | Helper mode |
 |---|---|---|
 | Best fit | IDEs and GUIs with built-in Git engines | Terminal and clients that invoke native Git |
-| Local connection | Authenticated HTTP on `127.0.0.1` | Git launches `git-remote-enigma` |
-| What stays running | `git enigma serve` | No background process |
-| Setup | `git enigma init` | `git enigma init --mode helper` |
+| Local connection | Authenticated HTTP on `127.0.0.1` | Git's built-in external transport calls `git enigma` |
+| What runs | A background proxy started by `git enigma serve` | An on-demand process for each Git operation |
 
-Both modes use the same encrypted format. Teammates can choose independently.
+### 1. Initialize enigma
 
-**Already have commits?** Follow [Existing repository](#existing-repository) to keep your history and test an encrypted copy alongside your current checkout. If your upstream already uses Git Enigma, skip to [Clone on another computer](#4-clone-on-another-computer).
-
-### 1. Start a new repository
-
-Create an **empty** repository on your Git host. Skip the host’s README, license and initial commit. The server must support atomic pushes. For a new local project, run the following commands.
+Run this from your project folder. If it is outside an existing Git repository, Git Enigma initializes Git with a `main` branch.
 
 ```sh
-git init -b main my-project
-cd my-project
 git enigma init
 ```
 
-For helper mode, replace the last command with `git enigma init --mode helper`.
+Use `git enigma init --mode helper` for helper mode. If an existing encrypted remote already uses your repository key, pass `--key /secure/path/key.txt` or put the key in `git-remote-key.txt` at the repository root before initializing. If setup has already run, use `git enigma status` to see the current configuration.
 
-Initialization generates a random 32-byte key or reuses a valid one at the repository root. It writes the Base64 key to `git-remote-key.txt` and adds `/git-remote-key.txt` to `.gitignore`. **Back up the key outside the checkout now.** Commands that remove ignored files, including `git clean -fdx`, can delete it.
+Setup preserves local history and checks any configured remotes. It generates or reuses the Base64 key in `git-remote-key.txt` and adds an ignore rule.
 
-### 2. Connect the encrypted upstream
+> [!CAUTION]
+> **Remember to back up your key! Without it, you cannot decrypt any files!**
+>
+> Commands that remove ignored files, including `git clean -fdx`, can delete `git-remote-key.txt`.
 
-Replace the example URL with your own HTTPS or SSH address. Use the **Enigma** command so Git’s `origin` points to the local integration.
+### 2. Check your remotes
+
+Run `git remote -v` to see the remote names and routes.
+
+| State | What it means | What to do |
+|---|---|---|
+| No remotes | This checkout has no named destination. `git remote -v` prints nothing. | Add a destination with the command below. |
+| Empty remote | A destination such as `origin` is configured, but its server repository has no branches or tags. | Push your existing commits through Git Enigma. |
+| Encrypted remote | The server already holds Git Enigma history. | Fetch and pull with the key used to encrypt it. |
+| Plaintext remote | The server already holds ordinary Git history. | [Preview the migration](#migrate-a-plaintext-remote) before syncing. |
+
+If you need a destination, create an empty repository on a Git host that supports atomic pushes. Skip the host's initial README or license. Substitute its address below.
 
 ```sh
-git enigma remote add origin git@example.org:team/vault.git
-git add .gitignore
-git commit -m "Ignore the local encryption key"
+git enigma remote add origin git@example.org:team/myremoterepo.git
 git remote -v
 ```
 
-Expect a loopback URL in proxy mode or an `enigma://` URL in helper mode. Git Enigma stores the actual upstream address in the Git common directory under `enigma/config.json`. Use a credential manager or SSH agent for the host. Keep credentials out of the URL.
+For a configured remote, the address reported by `git remote -v` now tells Git **how to reach Git Enigma on your machine**. It depends on your mode.
+
+- **Proxy mode.** An address such as `http://127.0.0.1:4765/<remote-id>.git` points to the background proxy on this computer. The port and ID come from setup.
+- **Helper mode.** An address beginning with `ext::git enigma transport` tells native Git to invoke the installed executable when it needs a connection. Setup enables Git's `ext` transport for user-initiated operations in this repository. Treat `ext::` addresses as commands and use the routes generated by Git Enigma.
+
+Behind either route, Git Enigma connects to the real destination, such as `git@example.org:team/myremoterepo.git`, using the address saved in `.git/enigma/config.json` for a standard checkout. Keep the generated remote URL in Git. For an HTTPS host, configure your normal Git credential manager. For an SSH host, make the SSH key available to your SSH client or agent. Host credentials are separate from the localhost proxy token used by GUI clients. Keep credentials out of the URL.
 
 ### 3. Push and verify
 
-**Proxy only** — start the server in the checkout and leave this terminal open. Stop it with Ctrl+C when idle.
+In proxy mode, run `git enigma serve` once to start the background process. It returns to your prompt and keeps running after you close the terminal. Run `git enigma stop` to shut it down. Use `git enigma serve --foreground` for troubleshooting. Helper mode starts on demand.
 
-```sh
-git enigma serve
-```
-
-In another terminal in the same checkout, or directly in helper mode, run the following commands.
+After committing any files you want to publish, run the following commands. Substitute your remote name if it differs from `origin`.
 
 ```sh
 git enigma doctor
 git push -u origin HEAD
-git rev-parse HEAD
 ```
 
-Open the host’s file browser. You should see opaque names and `meta`. Record the local commit ID from the last command so you can compare it with a fresh clone.
+`git enigma doctor` checks the key, remote routes, proxy connectivity in proxy mode, and whether Git Enigma can read each remote. It prints the full ID of the currently checked-out commit. Save that ID to compare against a restored checkout. Your **local** editor, working tree, and Git history continue to show normal files and commits. If you separately visit the Git hosting website and browse that repository's branch there, you are inspecting the **remote** copy. It shows encrypted chunks under object IDs and an encrypted manifest named `meta`.
 
-From here, use ordinary `git add`, `git commit`, `git push`, `git fetch` and `git pull`. Publish other local branches with `git push origin --all` and tags with `git push origin --tags`.
+Once set up, use ordinary `git push`, `git fetch`, and `git pull`. Use `git push origin --all` or `git push origin --tags` to publish additional branches or tags.
 
-### 4. Clone on another computer
+## Clone on another computer
 
-Install both executables and transfer the key through a separate secure channel. Choose a destination directory that does not exist.
+Install Git Enigma, transfer the key securely, and choose a destination directory that does not exist. Use the actual host address.
 
 ```sh
-git enigma clone git@example.org:team/vault.git my-copy --key /secure/path/key.txt
+git enigma clone git@example.org:team/myremoterepo.git my-copy --key /secure/path/key.txt
 cd my-copy
-git rev-parse HEAD
 ```
 
-For the same branch and revision, the commit ID should match the original checkout. Clone bootstraps through the helper, then configures the selected mode. Start `git enigma serve` for the default proxy, or append `--mode helper` to the clone command to stay in helper mode.
+Start `git enigma serve` for the default proxy mode, then run `git enigma doctor`. For the same branch and revision, the reported commit ID should match the original checkout. Append `--mode helper` to the clone command for on-demand helper mode. If the host has no usable default branch, specify `--branch main` with the correct branch name.
 
-If the host has no default branch, specify `--branch main`. For Git repositories using SHA-256 object IDs, specify `--format sha256` and use the same format on both ends. The default Git object format is SHA-1. File encryption uses AES-256-GCM in either case.
+> [!CAUTION]
+> For Git repositories using SHA-256 object IDs, specify `--format sha256` and use the same Git object format on both ends. The default Git object format is SHA-1. This setting controls Git commit IDs. File encryption uses AES-256-GCM in either case.
 
-## Existing repository
+## Migrate a plaintext remote
 
-You can keep your existing commits, branches and tags. Git Enigma requires a checkout with **no configured remotes** and a **new, empty upstream** that supports atomic pushes. The steps below create a separate working copy so you can verify the result while keeping the original checkout and its remote intact.
-
-> [!IMPORTANT]
-> Anything already published in plaintext remains on the old host. During the transition, pushes from your original checkout still go to the old remote.
-
-### Inspect the original checkout
-
-Start in the root of your existing repository. These examples use `my-project` for its directory name, `main` for its primary branch and `origin` for its current remote. Substitute your own names.
+### Preview the migration
 
 ```sh
-git status --short --branch
-git remote -v
-git rev-parse --is-shallow-repository
-git rev-parse --show-object-format
+git enigma migrate origin --dry-run
 ```
 
-Use a full checkout. Commit any changes you want to transfer and keep a separate backup. The copy includes committed history only. Stashes, untracked files, local settings and hooks stay in the original checkout. For a large project, allow space for the second checkout and temporary repositories during the first push and verification.
+Review the actual destination, branch names, tags and commit IDs. The preview encrypts and independently reconstructs the remote history locally, then runs Git integrity checks. It never pushes. A successful preview cannot guarantee that the host permits the rewrite.
 
-If you have remotes, refresh your view of their branches and tags. Review any branches that are behind or have diverged before choosing which tips to publish.
+```mermaid
+flowchart LR
+    A["Remote branches and tags"] --> B["Encrypt temporary copy"]
+    B --> C["Restore and compare Git IDs"]
+    C --> D{"Typed confirmation?"}
+    D -->|No or dry run| E["Leave remote unchanged"]
+    D -->|Yes| F["Verify recovery bundle"]
+    F --> G["Check tips and push atomically"]
+```
+
+### Apply the migration
+
+> [!CAUTION]
+> This replaces the host’s branch and tag history. Coordinate a pause in pushes with collaborators, verify your backups and check branch protections first. Old clones, forks, pull request refs, caches and host backups may retain plaintext. If previous exposure matters, consider a fresh empty host instead.
 
 ```sh
-git fetch --all --tags
-git branch -avv
-git tag --list
+git enigma migrate origin
 ```
 
-**Already have a local-only repository?** If `git remote -v` printed nothing, you can skip the copy and go straight to [Connect the new host](#connect-the-new-host) in your existing checkout.
+Answer `y` or `yes` at the `[y/N]` prompt to approve the displayed destination. Press Enter or answer `n` to cancel. Repeat the preview and migration for each plaintext remote, substituting its name. These commands connect directly to the saved upstream and work while the proxy is stopped.
 
-### Copy branches and tags
+- **Scope** · Migration uses the host’s existing branches and tags, including remote-only work. Unpushed changes stay local. Other refs are outside the migration.
+- **Recovery** · Before the push, Git Enigma creates and verifies a **plaintext** Git bundle in `.git/enigma/backups/`. Protect the printed file like the original source. To inspect it independently, run `git clone --bare /path/to/backup.bundle recovered.git`.
+- **Concurrent changes** · Git Enigma checks the remote again and uses explicit leases and an atomic push. A rejected update fails the transaction. If the connection drops, inspect the remote before retrying.
 
-Choose an unused sibling directory and a temporary branch name absent from your source. If the source uses SHA-256, add `--object-format=sha256` to `git init`.
+After migrating, start the proxy if needed and run `git enigma doctor` and `git ls-remote --refs origin` to check that the remote reports the original commit and tag IDs through Git Enigma. For an independent check, [clone into a new directory](#clone-on-another-computer) with the same key.
+
+### Adding another destination
 
 ```sh
-git init -b enigma-import ../my-project-encrypted
-cd ../my-project-encrypted
-git fetch --no-tags ../my-project 'refs/heads/*:refs/heads/*' 'refs/tags/*:refs/tags/*'
-git switch main
+git enigma remote add backup git@example.org:team/backup.git
 ```
 
-Fetching by path copies all **local** branches and tags, including unpushed commits, without configuring a remote. The temporary branch disappears when you switch to `main` because it has no commits.
-
-If a branch exists only as `origin/release` in the original checkout, import it explicitly. Repeat for each remote-only branch you want. Choose a different destination name if a local branch already uses that name.
-
-```sh
-git fetch --no-tags ../my-project refs/remotes/origin/release:refs/heads/release
-```
-
-Check `git branch -v` and `git tag --list` against the original. Confirm `git remote -v` prints nothing.
-
-### Connect the new host
-
-Create an empty upstream without an initial commit, README or license. Replace the example URL below with its address. For helper mode use `git enigma init --mode helper` in place of the first command.
-
-```sh
-git enigma init
-git enigma remote add origin git@example.org:team/vault.git
-git check-ignore -v git-remote-key.txt
-git remote -v
-```
-
-**Back up `git-remote-key.txt` outside the checkout.** Confirm the key is ignored and both origin URLs point to loopback or `enigma://`. If setup changed `.gitignore`, commit that change. This adds one commit on the current branch and preserves all earlier commit IDs.
-
-```sh
-git add .gitignore
-git commit -m "Ignore the local encryption key" -- .gitignore
-```
-
-Other branches may predate this ignore rule. Before switching branches, also add `/git-remote-key.txt` on its own line in `.git/info/exclude` in each checkout. This local rule keeps the key ignored even when a branch has no `.gitignore`.
-
-For proxy mode, run `git enigma serve` and leave it running. In another terminal in the same checkout, or directly in helper mode, publish the branches and tags you reviewed. To publish only the main branch, run `git push -u origin main` and skip the tag push.
-
-```sh
-git enigma doctor
-git push -u origin --all
-git push origin --tags
-```
-
-### Verify before switching
-
-Compare the local branch and tag IDs with the IDs returned through Git Enigma. Then restore a fresh checkout in an unused directory, using the same new upstream URL. The verification clone uses helper mode so it needs no second proxy.
-
-```sh
-git show-ref --heads --tags
-git ls-remote --refs origin
-git enigma clone git@example.org:team/vault.git ../my-project-check --key git-remote-key.txt --branch main --mode helper
-git rev-parse main
-git -C ../my-project-check rev-parse HEAD
-git -C ../my-project-check fsck --full
-```
-
-For SHA-256 repositories append `--format sha256` to the clone command. The two `rev-parse` results should match, and the host’s web interface should show encrypted objects. Once verified, open `my-project-encrypted` in your IDE for daily work. If verification fails, keep using the original checkout while you investigate.
+After adding a destination in proxy mode, stop and start the proxy to reload its configuration. Each destination has its own endpoint and cache. Git's usual remote and branch tracking settings determine where a push goes.
 
 ## IDEs and GUI clients
 
@@ -217,7 +168,7 @@ Native Git gets the proxy token through a scoped credential helper. Clients that
 
 Stop the current proxy before switching. Run `git enigma mode helper` to use the native helper, or `git enigma mode proxy` followed by `git enigma serve` to use HTTP. Switching modes leaves upstream history intact.
 
-Each checkout has its own loopback port. Choose a fixed port at setup with `git enigma init --port 4765`. One process can serve multiple proxy checkouts.
+Each checkout has its own loopback port. Set it with `git enigma init --port 4765`. Start or stop several checkouts by passing their paths to `git enigma serve` or `git enigma stop`.
 
 ```sh
 git enigma serve /path/to/project-a /path/to/project-b
@@ -284,7 +235,7 @@ The example uses abbreviated, illustrative IDs. The encrypted commit has a diffe
 
 ### How a one-byte edit is stored
 
-Version 2 uses FastCDC to split a file at boundaries determined by its contents. The target size is 16 KiB, with a 4 KiB minimum and 64 KiB maximum. The final chunk can be shorter. After an insertion, boundaries can line up again further down the file.
+Git Enigma uses FastCDC to split a file at boundaries determined by its contents. The target size is 16 KiB, with a 4 KiB minimum and 64 KiB maximum. The final chunk can be shorter. After an insertion, boundaries can line up again further down the file.
 
 ```text
 First revision      [ A ][ B ][ C ][ D ][ E ][ F ]
@@ -303,7 +254,7 @@ New remote data                  X   +   encrypted meta
 
 ### Metadata cache
 
-The default cache lives in `.git/enigma/metadata.v2` for a standard checkout. It contains encrypted commit mappings, remote tips, chunk fingerprints and source locations, plus a Git pack of remote commits and trees. File contents and encrypted manifest blobs are excluded. The cache grows with history and chunk count. It can be substantial for repositories with many small files.
+The default cache lives in `.git/enigma/metadata-<remote-id>.cache` for a standard checkout. It contains encrypted commit mappings, remote tips, chunk fingerprints and source locations, plus a Git pack of remote commits and trees. File contents and encrypted manifest blobs are excluded. The cache grows with history and chunk count. It can be substantial for repositories with many small files.
 
 ```sh
 git enigma status                 # Show cache size
@@ -329,32 +280,51 @@ A warm checkout uses its existing plaintext Git objects and advertises known enc
 - **Keep independent backups.** A host can delete or roll back references to older valid commits. Authentication detects altered ciphertext but cannot prove that a valid snapshot is the newest one. Force pushes and deletions retain their usual consequences.
 - **Stay within the key’s usage limit.** Go’s [random-nonce GCM guidance](https://pkg.go.dev/crypto/cipher#NewGCMWithRandomNonce) limits a key to 2³² encryptions. Count new chunks, manifests, encrypted cache writes and retries across every collaborator. Git Enigma has no automatic usage counter or key rotation.
 
-> [!IMPORTANT]
-> Only the configured remote goes through Git Enigma. **Pushing directly to a hosting URL can publish plaintext.** Each checkout supports one configured upstream. The host’s code browser, diffs, pull requests and ordinary CI checkouts see encrypted data.
+> [!CAUTION]
+> Always add destinations with `git enigma remote add`. Setup installs a local pre-push guard when the default hook slot is free. It preserves existing hooks and custom hook paths. To include the guard in your own shell hook, add `git enigma check-push "$1" "$2" || exit 1`. **Direct URLs, manually changed remotes and clients that bypass hooks can publish plaintext.** Run `git enigma status` to detect unmanaged or changed routes. The host’s code browser, diffs, pull requests and ordinary CI checkouts see encrypted data.
 
 Git LFS transfers, submodule repositories, notes, custom refs, shallow or partial history and tags targeting blobs or trees are outside the supported workflow. Gitlinks are preserved. Use portable filenames. The tool rejects unsafe path components, backslashes and colons.
 
 ## Troubleshooting
 
-Start with `git enigma status` for local checks. With a configured remote, `git enigma doctor` also contacts the upstream and checks the advertised history using available metadata.
+Start with `git enigma status` for local checks. With a configured remote, `git enigma doctor` also checks the configured upstreams and their advertised history using available metadata.
 
 | Symptom | Next step |
 |---|---|
-| Git cannot find Enigma | Check both executable names and the client’s `PATH`. Restart the IDE. |
+| Git cannot find Enigma | Check that `git-enigma` is on the client’s `PATH`. Restart the IDE. |
 | Connection refused on `127.0.0.1` | Run `git enigma serve` in the correct checkout and check the printed port. |
+| Background proxy fails to start | Read `.git/enigma/proxy.log` or run `git enigma serve --foreground` for startup diagnostics. |
 | GUI keeps asking for credentials | Verify the prompt is for the loopback endpoint, then use the [proxy credentials](#ides-and-gui-clients). |
 | Wrong key or corrupted encrypted data | Stop pushing. Check the upstream and compare the key with a trusted backup. Generating another key cannot restore the existing history. |
 | Key file found in history | Inspect `git log --all -- git-remote-key.txt`. Removing the latest copy leaves earlier commits intact. Treat a previously published key as exposed. |
 | Push rejected or confirmation lost | Fetch and inspect the remote tip before retrying. The server may already have accepted the update. |
 | Atomic push unsupported | Use an upstream that supports atomic pushes. Git Enigma requires that capability. |
 
+## Cheat sheet
+
+| Command | What it does |
+|---|---|
+| `git enigma` | Show command usage. |
+| `git enigma init [--mode MODE] [--port PORT] [--key FILE]` | Initialize Git Enigma. Creates a Git repository when needed. |
+| `git enigma remote add NAME URL` | Add an encrypted destination. |
+| `git enigma clone URL DIR --key FILE [--mode MODE] [--port PORT] [--branch BRANCH] [--format FORMAT]` | Restore an encrypted repository into a new folder. |
+| `git enigma serve [--foreground] [DIR...]` | Start the proxy for the current checkout or the listed checkouts. |
+| `git enigma stop [DIR...]` | Stop the proxy for the current checkout or the listed checkouts. |
+| `git enigma mode proxy` / `git enigma mode helper` | Switch the configured transport. |
+| `git enigma status` | Show local configuration and cache sizes. |
+| `git enigma doctor` | Show the current commit and check setup, connection and remote history. |
+| `git enigma token` | Print the local proxy password for a GUI credential prompt. |
+| `git enigma config cache metadata` / `git enigma config cache off` | Enable or disable the metadata cache. |
+| `git enigma migrate NAME --dry-run` | Preview and verify a plaintext migration without pushing. |
+| `git enigma migrate NAME` | Confirm and apply a plaintext migration. |
+| `git enigma check-push NAME URL` | Check a destination from a custom pre-push hook. |
+
 ## Build and test
 
-Use Go 1.25 or newer and Git. The same program selects its role from the executable name. On Windows, append `.exe` to both output names.
+Use Go 1.25 or newer and Git. On Windows, name the output `bin/git-enigma.exe`.
 
 ```sh
 go build -o bin/git-enigma .
-go build -o bin/git-remote-enigma .
 go test -count=1 ./...
 go vet ./...
 ```

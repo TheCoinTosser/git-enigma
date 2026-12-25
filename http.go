@@ -20,7 +20,14 @@ func handler(c config) http.Handler {
 			}
 		}()
 		w.Header().Set("Cache-Control", "no-store")
-		base := "/" + c.ID + ".git/"
+		target := c
+		for _, rem := range c.Remotes {
+			if strings.HasPrefix(r.URL.Path, "/"+rem.ID+".git/") {
+				target = c.selectRemote(rem)
+				break
+			}
+		}
+		base := "/" + target.ID + ".git/"
 		if r.Host != c.host() || r.Header.Get("Origin") != "" || !strings.HasPrefix(r.URL.Path, base) {
 			http.NotFound(w, r)
 			return
@@ -57,6 +64,6 @@ func handler(c config) http.Handler {
 		case <-r.Context().Done():
 			return
 		}
-		serveGit(c, service, true, adv, in, w)
+		serveGit(target, service, true, adv, in, w)
 	})
 }

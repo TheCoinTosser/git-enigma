@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -37,6 +38,58 @@ func git(dir string, args ...string) string {
 	check(e)
 	return strings.TrimSpace(string(b))
 }
+
+// Keep only a bounded diagnostic excerpt while streaming Git's stderr as usual.
+type gitDiagnostic struct{ tail []byte }
+
+func (d *gitDiagnostic) Write(p []byte) (int, error) {
+	const limit = 8192
+	n := len(p)
+	if n >= limit {
+		d.tail = d.tail[:0]
+		p = p[n-limit:]
+	}
+	if excess := len(d.tail) + len(p) - limit; excess > 0 {
+		d.tail = d.tail[excess:]
+	}
+	d.tail = append(d.tail, p...)
+	return n, nil
+}
+
+type sshAuthError struct{ github bool }
+
+func (e sshAuthError) Error() string {
+	msg := "Git Enigma: upstream SSH authentication failed (publickey).\nCheck loaded keys with ssh-add -l. Load your SSH key, replacing the example path if needed:\n"
+	if runtime.GOOS == "darwin" {
+		msg += "  ssh-add --apple-use-keychain ~/.ssh/id_ed25519"
+	} else {
+		msg += "  ssh-add ~/.ssh/id_ed25519"
+	}
+	if e.github {
+		msg += "\nTest GitHub access with ssh -T git@github.com."
+		if runtime.GOOS == "darwin" {
+			msg += "\nFor automatic loading, add or merge this block in ~/.ssh/config:\nHost github.com\n    AddKeysToAgent yes\n    UseKeychain yes\n    IdentityFile ~/.ssh/id_ed25519"
+		}
+	}
+	return msg
+}
+
+func upstreamGit(dir string, args ...string) string {
+	cmd := gitCmd(dir, args...)
+	var diagnostic gitDiagnostic
+	cmd.Stderr = io.MultiWriter(os.Stderr, &diagnostic)
+	out, err := cmd.Output()
+	if err != nil {
+		for line := range strings.SplitSeq(string(diagnostic.tail), "\n") {
+			if host, methods, ok := strings.Cut(line, ": Permission denied ("); ok && strings.Contains(methods, "publickey") {
+				panic(sshAuthError{github: host == "git@github.com"})
+			}
+		}
+		panic(err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
 func refs(dir string) map[string]string {
 	out := map[string]string{}
 	for _, line := range strings.Split(git(dir, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads", "refs/tags"), "\n") {
@@ -82,10 +135,10 @@ func prepare(dir string, c config, advertise bool) *engine {
 		check(os.WriteFile(filepath.Join(info, "alternates"), []byte(filepath.ToSlash(objects)+"\n"), 0600))
 	}
 	git(w, "config", "fetch.fsckObjects", "true")
-	git(w, "fetch", "--quiet", "--no-auto-maintenance", "--no-tags", "--no-recurse-submodules", "--", c.URL, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*")
+	upstreamGit(w, "fetch", "--quiet", "--no-auto-maintenance", "--no-tags", "--no-recurse-submodules", "--", c.URL, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*")
 	s.Old = refs(w)
 	if len(s.Old) > 0 {
-		head := git(w, "ls-remote", "--symref", "--", c.URL, "HEAD")
+		head := upstreamGit(w, "ls-remote", "--symref", "--", c.URL, "HEAD")
 		if strings.HasPrefix(head, "ref: refs/heads/") {
 			ref, _, _ := strings.Cut(head[5:], "\t")
 			if s.Old[ref] != "" {
@@ -168,7 +221,7 @@ func preReceive() {
 	require(len(specs) > 0, "empty push")
 	args = append(args, "--", s.Config.URL)
 	args = append(args, specs...)
-	git(g.wire.dir, args...)
+	upstreamGit(g.wire.dir, args...)
 	g.saveMetadata(s.Config, next)
 }
 func serveGit(c config, service string, stateless, advertise bool, in io.Reader, out io.Writer) {

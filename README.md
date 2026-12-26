@@ -293,12 +293,33 @@ Start with `git enigma status` for local checks. With a configured remote, `git 
 |---|---|
 | Git cannot find Enigma | Check that `git-enigma` is on the client’s `PATH`. Restart the IDE. |
 | Connection refused on `127.0.0.1` | Run `git enigma serve` in the correct checkout and check the printed port. |
+| Upstream SSH authentication failed (publickey) | Run `ssh-add -l` in the environment that starts the proxy. Load the correct SSH key and verify access to the Git host. See [SSH authentication](#ssh-authentication). |
 | Background proxy fails to start | Read `.git/enigma/proxy.log` or run `git enigma serve --foreground` for startup diagnostics. |
 | GUI keeps asking for credentials | Verify the prompt is for the loopback endpoint, then use the [proxy credentials](#ides-and-gui-clients). |
 | Wrong key or corrupted encrypted data | Stop pushing. Check the upstream and compare the key with a trusted backup. Generating another key cannot restore the existing history. |
 | Key file found in history | Inspect `git log --all -- git-remote-key.txt`. Removing the latest copy leaves earlier commits intact. Treat a previously published key as exposed. |
 | Push rejected or confirmation lost | Fetch and inspect the remote tip before retrying. The server may already have accepted the update. |
 | Atomic push unsupported | Use an upstream that supports atomic pushes. Git Enigma requires that capability. |
+
+### SSH authentication
+
+The proxy can return HTTP 502 when the upstream Git host rejects SSH authentication. Restarting the proxy alone won't unlock your SSH key. For GitHub on macOS, run these commands in a terminal, adjusting the SSH key path if needed.
+
+```sh
+ssh-add --apple-use-keychain ~/.ssh/id_ed25519
+ssh -T git@github.com
+```
+
+To load the key automatically on macOS, merge these settings into the matching block in `~/.ssh/config`.
+
+```sshconfig
+Host github.com
+    AddKeysToAgent yes
+    UseKeychain yes
+    IdentityFile ~/.ssh/id_ed25519
+```
+
+On other platforms, use `ssh-add ~/.ssh/id_ed25519` with your SSH agent. If authentication still fails, check that the matching public key belongs to an account with access to the repository. Keep `git-remote-key.txt` separate from your SSH keys.
 
 ## Cheat sheet
 

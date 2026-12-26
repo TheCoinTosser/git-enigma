@@ -16,7 +16,12 @@ func handler(c config) http.Handler {
 		defer func() {
 			if e := recover(); e != nil {
 				fmt.Fprintln(os.Stderr, "sync failed:", e)
-				http.Error(w, "Git Enigma synchronization failed", 502)
+				// Only return fixed guidance. Git errors may include credentials.
+				msg := "Git Enigma synchronization failed. Check .git/enigma/proxy.log or foreground output."
+				if auth, ok := e.(sshAuthError); ok {
+					msg = auth.Error()
+				}
+				http.Error(w, msg, http.StatusBadGateway)
 			}
 		}()
 		w.Header().Set("Cache-Control", "no-store")

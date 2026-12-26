@@ -281,3 +281,38 @@ func TestHybrid(t *testing.T) {
 		t.Fatal("unauthenticated update")
 	}
 }
+
+func TestProxySSHFailure(t *testing.T) {
+	root, _, _, ok := setupTest(t)
+	ok(root, "enigma", "init", "--mode=proxy")
+	c := load(root)
+	c.remote = remote{ID: "test", URL: "git@example.invalid:repo.git"}
+	srv := httptest.NewUnstartedServer(nil)
+	c.Port = strconv.Itoa(srv.Listener.Addr().(*net.TCPAddr).Port)
+	srv.Config.Handler = handler(c)
+	srv.Start()
+	defer srv.Close()
+	t.Setenv("GIT_SSH_VARIANT", "ssh")
+	for _, tc := range []struct{ diagnostic, want, exclude string }{
+		{"git@github.com: Permission denied (publickey).", "ssh -T git@github.com", "synchronization failed"},
+		{"git@example.invalid: Permission denied (publickey,password).", "ssh-add -l", "github.com"},
+		{"Host key verification failed.", "proxy.log", "ssh-add"},
+	} {
+		t.Setenv("GIT_SSH_COMMAND", "echo private-details >&2; echo '"+tc.diagnostic+"' >&2; exit 255;")
+		endpoint := strings.Replace(c.endpoint(), "http://", "http://enigma:"+c.Password+"@", 1)
+		cmd := exec.Command("git", "ls-remote", endpoint)
+		cmd.Dir = root
+		out, err := cmd.CombinedOutput()
+		msg := string(out)
+		if err == nil || !strings.Contains(msg, tc.want) || strings.Contains(msg, tc.exclude) || strings.Contains(msg, "private-details") {
+			t.Fatalf("unexpected Git output: %s", msg)
+		}
+		if runtime.GOOS == "darwin" && strings.Contains(tc.diagnostic, "github.com") {
+			for _, hint := range []string{"ssh-add --apple-use-keychain", "UseKeychain yes", "AddKeysToAgent yes", "IdentityFile ~/.ssh/id_ed25519"} {
+				if !strings.Contains(msg, hint) {
+					t.Fatalf("missing %q in %s", hint, msg)
+				}
+			}
+		}
+	}
+}

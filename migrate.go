@@ -13,7 +13,7 @@ import (
 
 func (c config) advertised() map[string]string {
 	out := map[string]string{}
-	for _, line := range strings.Split(git(c.Root, "ls-remote", "--refs", "--", c.URL), "\n") {
+	for _, line := range strings.Split(upstreamGit(c.Root, "ls-remote", "--refs", "--", c.URL), "\n") {
 		if line == "" {
 			continue
 		}
@@ -48,7 +48,7 @@ func (c config) snapshot(dir string, k []byte, fn func(string, *engine, map[stri
 		return
 	}
 	source := c.bare(dir, "snapshot")
-	git(source.dir, "-c", "fetch.fsckObjects=true", "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--", c.URL, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*")
+	upstreamGit(source.dir, "-c", "fetch.fsckObjects=true", "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--", c.URL, "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*")
 	tips := refs(source.dir)
 	require(maps.Equal(tips, before), "upstream changed while reading it; retry")
 	g := &engine{a: aead(k), mapping: newMap()}
@@ -141,7 +141,7 @@ func (c config) migrate(dry bool) {
 		for _, name := range names {
 			args = append(args, next[name]+":"+name)
 		}
-		git(g.wire.dir, args...)
+		upstreamGit(g.wire.dir, args...)
 		require(maps.Equal(next, c.advertised()), "push returned success but remote refs differ; inspect before retrying")
 		g.saveMetadata(c, next)
 		fmt.Println("Encrypted and verified", c.Name)

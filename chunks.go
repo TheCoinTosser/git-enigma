@@ -131,6 +131,9 @@ func (g *engine) recipe(owner, id, base string, files, added map[string]string) 
 		split(g.plain.get(base, "blob"), func(off int, b []byte) { old[fingerprint(b)] = piece{Offset: off, Size: len(b)} })
 	}
 	split(g.plain.get(id, "blob"), func(off int, b []byte) {
+		if g.progress != nil {
+			g.progress()
+		}
 		hash := fingerprint(b)
 		if part, ok := old[hash]; ok {
 			r.Base = base

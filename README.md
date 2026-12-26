@@ -292,6 +292,7 @@ Start with `git enigma status` for local checks. With a configured remote, `git 
 | Symptom | Next step |
 |---|---|
 | Git cannot find Enigma | Check that `git-enigma` is on the client’s `PATH`. Restart the IDE. |
+| Repository not found during setup | Before initialization, run `git remote get-url origin` and `git ls-remote origin HEAD`. Check the owner, repository name and account access. If the hosting repository has yet to be created, create it empty and retry setup. An empty repository can return success with no output. |
 | Connection refused on `127.0.0.1` | Run `git enigma serve` in the correct checkout and check the printed port. |
 | Upstream SSH authentication failed (publickey) | Run `ssh-add -l` in the environment that starts the proxy. Load the correct SSH key and verify access to the Git host. See [SSH authentication](#ssh-authentication). |
 | Background proxy fails to start | Read `.git/enigma/proxy.log` or run `git enigma serve --foreground` for startup diagnostics. |

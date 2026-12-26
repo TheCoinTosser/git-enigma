@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 func gitCmd(dir string, args ...string) *exec.Cmd {
@@ -75,19 +76,26 @@ func (e sshAuthError) Error() string {
 }
 
 func upstreamGit(dir string, args ...string) string {
+	out, _, err := runUpstreamGit(dir, args...)
+	check(err)
+	return out
+}
+
+func runUpstreamGit(dir string, args ...string) (string, string, error) {
 	cmd := gitCmd(dir, args...)
 	var diagnostic gitDiagnostic
 	cmd.Stderr = io.MultiWriter(os.Stderr, &diagnostic)
 	out, err := cmd.Output()
 	if err != nil {
-		for line := range strings.SplitSeq(string(diagnostic.tail), "\n") {
+		stderr := string(diagnostic.tail)
+		for line := range strings.SplitSeq(stderr, "\n") {
 			if host, methods, ok := strings.Cut(line, ": Permission denied ("); ok && strings.Contains(methods, "publickey") {
 				panic(sshAuthError{github: host == "git@github.com"})
 			}
 		}
-		panic(err)
+		return "", stderr, err
 	}
-	return strings.TrimSpace(string(out))
+	return strings.TrimSpace(string(out)), "", nil
 }
 
 func refs(dir string) map[string]string {
@@ -188,7 +196,17 @@ func preReceive() {
 	check(json.Unmarshal(b, &s))
 	g := s.engine(dir)
 	defer g.close()
-	args := []string{"push", "--quiet", "--no-thin", "--atomic", "--no-follow-tags", "--no-verify", "--recurse-submodules=no"}
+	args := []string{"push", "--progress", "--porcelain", "--no-thin", "--atomic", "--no-follow-tags", "--no-verify", "--recurse-submodules=no"}
+	fmt.Fprintln(os.Stderr, "Git Enigma: encrypting changes for", s.Config.Name)
+	started := time.Now()
+	last := started
+	known := len(g.Forward)
+	g.progress = func() {
+		if time.Since(last) >= 3*time.Second {
+			fmt.Fprintf(os.Stderr, "Git Enigma: encrypting history, %d revisions completed (%s elapsed)\n", len(g.Forward)-known, time.Since(started).Round(time.Second))
+			last = time.Now()
+		}
+	}
 	next := maps.Clone(s.Old)
 	var specs []string
 	for {
@@ -221,7 +239,9 @@ func preReceive() {
 	require(len(specs) > 0, "empty push")
 	args = append(args, "--", s.Config.URL)
 	args = append(args, specs...)
+	fmt.Fprintln(os.Stderr, "Git Enigma: pushing encrypted objects to", s.Config.Name)
 	upstreamGit(g.wire.dir, args...)
+	fmt.Fprintln(os.Stderr, "Git Enigma: remote accepted the push, updating local metadata")
 	g.saveMetadata(s.Config, next)
 }
 func serveGit(c config, service string, stateless, advertise bool, in io.Reader, out io.Writer) {

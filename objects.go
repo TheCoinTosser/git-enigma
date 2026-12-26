@@ -202,5 +202,6 @@ type engine struct {
 	a           cipher.AEAD
 	mapping
 	ancestors map[string]bool
+	progress  func()
 	last      string
 }

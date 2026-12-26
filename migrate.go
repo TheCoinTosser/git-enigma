@@ -13,7 +13,15 @@ import (
 
 func (c config) advertised() map[string]string {
 	out := map[string]string{}
-	for _, line := range strings.Split(upstreamGit(c.Root, "ls-remote", "--refs", "--", c.URL), "\n") {
+	data, stderr, err := runUpstreamGit(c.Root, "ls-remote", "--refs", "--", c.URL)
+	if err != nil {
+		reason := "Check the host address, network connection and Git credentials."
+		if strings.Contains(strings.ToLower(stderr), "repository not found") {
+			reason = "Check the repository owner, name and read access. If the repository hasn't been created, create it empty on the host first."
+		}
+		panic(fmt.Sprintf("cannot read remote %q (%s). %s", c.Name, displayURL(c.URL), reason))
+	}
+	for _, line := range strings.Split(data, "\n") {
 		if line == "" {
 			continue
 		}

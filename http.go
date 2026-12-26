@@ -10,6 +10,18 @@ import (
 	"strings"
 )
 
+// Git sends progress on the same sideband stream as the push result.
+// Flush each write so short updates reach the client during long uploads.
+type pushResponse struct{ http.ResponseWriter }
+
+func (w pushResponse) Write(p []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(p)
+	if err == nil {
+		err = http.NewResponseController(w.ResponseWriter).Flush()
+	}
+	return n, err
+}
+
 func handler(c config) http.Handler {
 	lock := make(chan struct{}, 1)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -69,6 +81,10 @@ func handler(c config) http.Handler {
 		case <-r.Context().Done():
 			return
 		}
-		serveGit(target, service, true, adv, in, w)
+		var out io.Writer = w
+		if !adv && service == "git-receive-pack" {
+			out = pushResponse{w}
+		}
+		serveGit(target, service, true, adv, in, out)
 	})
 }

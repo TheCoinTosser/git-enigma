@@ -17,7 +17,7 @@ func doctor(c config) {
 		fmt.Println("Current commit unavailable. Make an initial commit before pushing.")
 	}
 	key(c.Root)
-	fmt.Println("Repository key is valid and ignored.")
+	fmt.Println("Repository key is valid and ignored by Git.")
 	c.checkRoutes()
 	fmt.Println("Mode", c.Mode)
 	if len(c.Remotes) == 0 {
@@ -38,7 +38,7 @@ func doctor(c config) {
 			failed = true
 			continue
 		}
-		fmt.Println(r.Name, "verified remote access and history")
+		fmt.Printf("%s: remote access and history verified.\n", upperInitial(r.Name))
 	}
 	require(!failed, "one or more remote checks failed")
 }

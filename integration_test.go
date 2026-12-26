@@ -115,7 +115,7 @@ func TestHybrid(t *testing.T) {
 	id := ok(a, "rev-parse", "HEAD")
 	ok(a, "tag", "-a", "v1", "-m", "private tag")
 	ok(a, "push", "-u", "origin", "main", "--tags")
-	if got := ok(a, "enigma", "doctor"); !strings.Contains(got, "Current commit "+id) || !strings.Contains(got, "origin verified") {
+	if got := ok(a, "enigma", "doctor"); !strings.Contains(got, "Current commit "+id) || !strings.Contains(got, "Origin: remote access and history verified.") {
 		t.Fatal("missing commit or remote diagnostics", got)
 	}
 	if ok(a, "status", "--porcelain") != "" || ok(w, "rev-parse", "main") == id {

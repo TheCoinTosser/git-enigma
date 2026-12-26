@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 const keyFile = "git-remote-key.txt"
@@ -226,13 +227,20 @@ func clone(args []string) {
 	c.changeMode(*mode)
 }
 func ready(c config) {
-	fmt.Println("Configured", c.Mode)
+	fmt.Printf("%s configured\n", upperInitial(c.Mode))
 	for _, r := range c.Remotes {
-		fmt.Println(r.Name, c.selectRemote(r).endpoint())
+		fmt.Printf("%s: %s\n", upperInitial(r.Name), c.selectRemote(r).endpoint())
 	}
 	if c.Mode == "proxy" {
 		fmt.Println("Run git enigma serve in this repository before using the remote.")
 	}
+}
+
+func upperInitial(s string) string {
+	for i, r := range s {
+		return string(unicode.ToUpper(r)) + s[i+len(string(r)):]
+	}
+	return s
 }
 func credential(args []string) {
 	if len(args) != 1 || args[0] != "get" {
@@ -324,7 +332,7 @@ func main() {
 	case "status":
 		c := load(".")
 		key(c.Root)
-		fmt.Println("AES-256-GCM, key valid and ignored")
+		fmt.Println("AES-256-GCM, key valid and git ignored")
 
 		c.checkRoutes()
 		ready(c)
